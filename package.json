@@ -1,11 +1,10 @@
 {
-  "name": "dark-kin-whatsapp-bot",
-  "version": "1.0.0",
-  "description": "DARK KIN WhatsApp bot",
+  "name": "dark-kin-royal-bot",
+  "version": "2.0.0",
+  "description": "DARK KIN Royal WhatsApp Bot",
   "main": "index.js",
   "scripts": {
-    "start": "node index.js",
-    "check": "node --check index.js && node --check commands/index.js && node --check commands/replies.js && node --check commands/content.js && node --check commands/downloader.js"
+    "start": "node index.js"
   },
   "engines": {
     "node": ">=20"
