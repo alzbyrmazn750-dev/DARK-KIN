@@ -1,236 +1,95 @@
-const sections = [
-  {
-    "title": "☪️ القسم الإسلامي",
-    "commands": [
-      ".آية",
-      ".حديث",
-      ".دعاء",
-      ".أذكار",
-      ".استغفار",
-      ".تسبيح",
-      ".صلاة",
-      ".توبة",
-      ".تذكير",
-      ".حكمة"
-    ]
-  },
-  {
-    "title": "🖋️ الخواطر والتأملات",
-    "commands": [
-      ".خاطرة",
-      ".خواطر",
-      ".تأمل",
-      ".حكمة",
-      ".اقتباس",
-      ".صمت",
-      ".حزن",
-      ".فراق",
-      ".كبرياء",
-      ".حياة"
-    ]
-  },
-  {
-    "title": "💗 الحب والمودة",
-    "commands": [
-      ".حب",
-      ".اشتياق",
-      ".غزل",
-      ".رسالة_حب",
-      ".كلام_حلو",
-      ".عتاب",
-      ".وفاء",
-      ".اهتمام",
-      ".صباح_حب",
-      ".مساء_حب"
-    ]
-  },
-  {
-    "title": "🌅 الأمل والتفاؤل",
-    "commands": [
-      ".أمل",
-      ".تفاؤل",
-      ".إيجابية",
-      ".ابتسامة",
-      ".بداية",
-      ".ثقة",
-      ".قوة",
-      ".صبر",
-      ".غد_أجمل",
-      ".رسالة_أمل"
-    ]
-  },
-  {
-    "title": "🕌 يوم الجمعة",
-    "commands": [
-      ".الجمعة",
-      ".دعاء_الجمعة",
-      ".تهنئة_الجمعة",
-      ".سورة_الكهف",
-      ".صلاة_على_النبي",
-      ".تذكير_الجمعة",
-      ".فضل_الجمعة",
-      ".أذكار_الجمعة"
-    ]
-  },
-  {
-    "title": "🌙 رمضان",
-    "commands": [
-      ".رمضان",
-      ".تهنئة_رمضان",
-      ".دعاء_رمضان",
-      ".إمساكية",
-      ".سحور",
-      ".إفطار",
-      ".قيام",
-      ".ليلة_القدر",
-      ".وداع_رمضان",
-      ".عيد_الفطر"
-    ]
-  },
-  {
-    "title": "👑 المدح والثناء",
-    "commands": [
-      ".مدح",
-      ".ثناء",
-      ".فخامة",
-      ".هيبة",
-      ".أناقة",
-      ".إبداع",
-      ".تميز",
-      ".شكر",
-      ".تقدير",
-      ".وصف"
-    ]
-  },
-  {
-    "title": "🌷 الاعتذار والتسامح",
-    "commands": [
-      ".اعتذار",
-      ".سامحني",
-      ".مسامحة",
-      ".ندم",
-      ".تصالح",
-      ".عتاب",
-      ".رسالة_اعتذار",
-      ".طلب_عفو",
-      ".تسامح",
-      ".صلح"
-    ]
-  },
-  {
-    "title": "🔥 التحفيز والنجاح",
-    "commands": [
-      ".تحفيز",
-      ".نجاح",
-      ".طموح",
-      ".إصرار",
-      ".إنجاز",
-      ".تحدي",
-      ".اجتهاد",
-      ".تطوير",
-      ".هدف",
-      ".قوة_العزيمة"
-    ]
-  },
-  {
-    "title": "😂 النكت والضحك",
-    "commands": [
-      ".نكتة",
-      ".نكتة_عشوائية",
-      ".نكت_جديدة",
-      ".ضحكني",
-      ".موقف_مضحك",
-      ".رد_مضحك",
-      ".فكاهة",
-      ".لغز",
-      ".حل_اللغز",
-      ".تحدي"
-    ]
-  },
-  {
-    "title": "🧩 الألغاز والتحديات",
-    "commands": [
-      ".لغز",
-      ".لغز_عشوائي",
-      ".لغز_صعب",
-      ".لغز_سهل",
-      ".حل_اللغز",
-      ".تلميح",
-      ".تحدي",
-      ".سؤال_ذكاء",
-      ".اختبر_ذكاءك",
-      ".الغاز"
-    ]
-  },
-  {
-    "title": "🌹 الترحيب والمجاملات",
-    "commands": [
-      ".ترحيب",
-      ".أهلاً",
-      ".نورت",
-      ".يا_هلا",
-      ".مدح_شخص",
-      ".مجاملة",
-      ".تهنئة",
-      ".عيد_ميلاد",
-      ".مبروك",
-      ".شكراً"
-    ]
-  },
-  {
-    "title": "☀️ الصباح والمساء",
-    "commands": [
-      ".صباح_الخير",
-      ".صباح_الورد",
-      ".صباح_السعادة",
-      ".مساء_الخير",
-      ".مساء_الورد",
-      ".مساء_السعادة",
-      ".تصبح_على_خير",
-      ".رسالة_صباحية",
-      ".رسالة_مسائية"
-    ]
-  },
-  {
-    "title": "💬 الدردشة والردود",
-    "commands": [
-      ".وينك",
-      ".ماذا_تفعل",
-      ".كيف_حالك",
-      ".من_أنت",
-      ".رد_عشوائي",
-      ".رد_ذكي",
-      ".رد_لطيف",
-      ".رد_قوي",
-      ".رد_مختصر",
-      ".افتح_موضوع",
-      ".سؤال",
-      ".حوار"
-    ]
-  },
-  {
-    "title": "⚙️ الأدوات والإعدادات",
-    "commands": [
-      ".مساعدة",
-      ".القائمة",
-      ".الأقسام",
-      ".الأوامر",
-      ".حول",
-      ".مميزات",
-      ".وقت",
-      ".تاريخ",
-      ".حالة_البوت",
-      ".غياب",
-      ".حضور",
-      ".إحصائيات"
-    ]
-  }
-];
-function mainMenu(){
- return `╭━━━━━━━━━━━━━━━━━━━━━━╮\n       👑 𝑫𝑨𝑹𝑲 𝑲𝑰𝑵 👑\n        𝑼𝑳𝑻𝑰𝑴𝑨𝑻𝑬 𝑴𝑬𝑵𝑼\n╰━━━━━━━━━━━━━━━━━━━━━━╯\n🤖 أهلاً بك في عالم DARK KIN\n👨‍💻 المبرمج: مازن الزبير\n━━━━━━━━━━━━━━━━━━━━━━━━\n${sections.map((s,i)=>`〔${String(i+1).padStart(2,'0')}〕 ${s.title}`).join('\\n')}\n━━━━━━━━━━━━━━━━━━━━━━━━\n📌 أرسل رقم القسم لعرض أوامره\n✧ اكتب .مساعدة للمساعدة\n╰━━━━━━━━━━━━━━━━━━━━━━╯`;
+require('dotenv').config();
+const http = require('http');
+const pino = require('pino');
+const { default: makeWASocket, useMultiFileAuthState, DisconnectReason, Browsers } = require('@whiskeysockets/baileys');
+const { mainMenu } = require('./commands');
+const { getAutoReply } = require('./replies');
+
+const PORT = Number(process.env.PORT || 3000);
+const PHONE = String(process.env.WA_PHONE_NUMBER || '').replace(/\D/g, '');
+const SESSION_DIR = './session';
+
+let sock;
+let pairingCodeRequested = false;
+
+async function startBot() {
+    const { state, saveCreds } = await useMultiFileAuthState(SESSION_DIR);
+    sock = makeWASocket({
+        auth: state,
+        logger: pino({ level: 'silent' }),
+        browser: Browsers.ubuntu('Chrome'),
+        printQRInTerminal: false
+    });
+
+    sock.ev.on('creds.update', saveCreds);
+
+    sock.ev.on('connection.update', async (update) => {
+        const { connection, lastDisconnect, qr } = update;
+
+        // طلب رمز الاقتران فقط عندما يصبح الاتصال جاهزاً
+        if (qr && !state.creds.registered && PHONE && !pairingCodeRequested) {
+            pairingCodeRequested = true;
+            try {
+                const code = await sock.requestPairingCode(PHONE);
+                console.log('================================');
+                console.log('🔑 DARK KIN PAIRING CODE:', code);
+                console.log('================================');
+            } catch (e) {
+                console.error('فشل طلب رمز الاقتران:', e.message);
+            }
+        }
+
+        if (connection === 'open') console.log('✅ DARK KIN متصل بواتساب بنجاح');
+        
+        if (connection === 'close') {
+            const code = lastDisconnect?.error?.output?.statusCode;
+            if (code !== DisconnectReason.loggedOut) {
+                setTimeout(() => startBot().catch(console.error), 5000);
+            }
+        }
+    });
+
+    sock.ev.on('messages.upsert', async ({ messages, type }) => {
+        if (type !== 'notify') return;
+        for (const msg of messages) {
+            try {
+                if (!msg.message || msg.key.fromMe) continue;
+                const jid = msg.key.remoteJid;
+                if (!jid || jid === 'status@broadcast' || jid.endsWith('@g.us')) continue;
+
+                const text = (msg.message.conversation || msg.message.extendedTextMessage?.text || '').trim();
+                if (!text) continue;
+
+                // الأوامر
+                if (text === '.القائمة' || text === '.menu') {
+                    await sock.sendMessage(jid, { text: mainMenu() });
+                    continue;
+                }
+                if (text === '.نكتة') {
+                    await sock.sendMessage(jid, { text: getAutoReply('نكتة') });
+                    continue;
+                }
+                if (text === '.وقت') {
+                    const now = new Date();
+                    await sock.sendMessage(jid, { text: `🕒 الوقت: ${now.getHours()}:${now.getMinutes()}` });
+                    continue;
+                }
+
+                // الردود التلقائية
+                const autoReply = getAutoReply(text);
+                if (autoReply) {
+                    await sock.sendMessage(jid, { text: autoReply });
+                }
+
+            } catch (error) {
+                console.error('Message error:', error.message);
+            }
+        }
+    });
 }
-function sectionMenu(n){
- const s=sections[Number(n)-1]; if(!s) return null;
- return `╭━━〔 ${String(n).padStart(2,'0')} ${s.title} 〕━━╮\n${s.commands.join('\\n')}\n╰━━━━━━━━━━━━━━━━━━━━╯\nأرسل الأمر مع النقطة لتنفيذه.`;
-}
-module.exports={sections,mainMenu,sectionMenu};
+
+http.createServer((req, res) => res.end('DARK KIN IS ALIVE')).listen(PORT, () => {
+    console.log(`Health server listening on port ${PORT}`);
+});
+
+startBot().catch(console.error);
