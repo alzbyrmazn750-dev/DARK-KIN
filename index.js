@@ -1,10 +1,9 @@
-const {
-  default: makeWASocket,
-  useMultiFileAuthState,
-  DisconnectReason,
-  Browsers,
-  fetchLatestWaWebVersion
-} = require('@whiskeysockets/baileys');
+require('dotenv').config();
+const http = require('http');
+const fs = require('fs');
+const pino = require('pino');
+const { default: makeWASocket, useMultiFileAuthState, DisconnectReason, Browsers, downloadMediaMessage } = require('@whiskeysockets/baileys');
+const { mainMenu, sectionMenu } = require('./commands');
 const { getAutoReply } = require('./commands/replies');
 const { getContentReply } = require('./commands/content');
 const { downloadMedia } = require('./commands/downloader');
@@ -15,10 +14,11 @@ const OWNER = String(process.env.OWNER_NUMBER || PHONE).replace(/\D/g, '');
 const SESSION_DIR = process.env.SESSION_DIR || (fs.existsSync('/data') ? '/data/session' : './session');
 const AUTO = process.env.AUTO_REPLIES !== 'false';
 let sock, starting = false, reconnectTimer;
-let pairingRequested = false;
-let reconnectAttempts = 0;
 const seen = new Set();
 const groupSettings = new Map();
+
+// متغير لمنع تكرار طلب الرمز
+let pairingCodeRequested = false;
 
 function numberFromJid(jid='') { return String(jid).split('@')[0].split(':')[0].replace(/\D/g,''); }
 function isOwner(jid) { return !!OWNER && numberFromJid(jid) === OWNER; }
@@ -40,6 +40,7 @@ async function botIsAdmin(jid) {
   const me=meta.participants.find(x=>x.id===sock.user.id);
   return !!(me && (me.admin==='admin' || me.admin==='superadmin'));
 }
+
 function helpText(){
  return `╭━━〔 👑 DARK KIN • المساعدة 〕━━╮
 .القائمة — عرض القائمة
@@ -65,6 +66,7 @@ function helpText(){
 أرسل رقمًا من 1 إلى 15 لعرض أوامر القسم.
 ╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━╯`;
 }
+
 async function handleMessage(msg) {
   if (!msg.message || msg.key.fromMe) return;
   const jid=msg.key.remoteJid||'', sender=msg.key.participant||jid;
@@ -177,125 +179,30 @@ async function handleMessage(msg) {
     if(reply) await send(jid,reply);
   }
 }
-async function startBot() {
-  if (starting) return;
 
-  starting = true;
-  fs.mkdirSync(SESSION_DIR, { recursive: true });
-
-  try {
-    const { state, saveCreds } =
-      await useMultiFileAuthState(SESSION_DIR);
-
-    let version;
-
-    try {
-      const waVersion = await fetchLatestWaWebVersion();
-      version = waVersion.version;
-      console.log('WhatsApp Web version:', version.join('.'));
-    } catch (error) {
-      console.error('Version lookup failed:', error.message);
-      throw error;
-    }
-
-    sock = makeWASocket({
-      version,
-      auth: state,
-      logger: pino({ level: 'silent' }),
-      browser: Browsers.ubuntu('Chrome'),
-      printQRInTerminal: false,
-      markOnlineOnConnect: false,
-      syncFullHistory: false
-    });
-
-    sock.ev.on('creds.update', saveCreds);
-
-    sock.ev.on('connection.update', async (u) => {
-      const { connection, lastDisconnect } = u;
-
-      if (connection === 'connecting') {
-        console.log('DARK KIN connecting...');
-      }
-
-      if (connection === 'open') {
-        console.log('DARK KIN connected to WhatsApp.');
-        starting = false;
-        reconnectAttempts = 0;
-      }
-
-      if (connection === 'close') {
-        starting = false;
-
-        const code = lastDisconnect?.error?.output?.statusCode;
-        console.log('WhatsApp disconnected; code =', code);
-
-        if (code === DisconnectReason.loggedOut) {
-          console.log('Session logged out. Manual relinking is required.');
-          return;
-        }
-
-        if (reconnectAttempts >= 5) {
-          console.log('Reconnect limit reached. Check Railway logs.');
-          return;
-        }
-
-        reconnectAttempts++;
-
-        clearTimeout(reconnectTimer);
-
-        const delay = Math.min(5000 * reconnectAttempts, 30000);
-
-        console.log(`Retrying connection in ${delay / 1000} seconds...`);
-
-        reconnectTimer = setTimeout(() => {
-          startBot().catch(console.error);
-        }, delay);
-      }
-    });
-
-    sock.ev.on('messages.upsert', async ({ messages, type }) => {
-      if (type !== 'notify') return;
-
-      for (const msg of messages) {
-        try {
-          await handleMessage(msg);
-        } catch (e) {
-          console.error('Message handler:', e.message);
-        }
-      }
-    });
-
-    if (!state.creds.registered && PHONE && !pairingRequested) {
-      pairingRequested = true;
-
-      await new Promise(resolve => setTimeout(resolve, 3000));
-
-      try {
-        const code = await sock.requestPairingCode(PHONE);
-        console.log('DARK KIN PAIRING CODE:', code);
-      } catch (e) {
-        console.error('Pairing code failed:', e.message);
-      }
-    } else if (!state.creds.registered && !PHONE) {
-      console.log('Set WA_PHONE_NUMBER in Railway Variables.');
-    } else if (state.creds.registered) {
-      console.log('Saved WhatsApp session found; reusing it.');
-    }
-
-    starting = false;
-
-  } catch (e) {
-    starting = false;
-    console.error('Startup error:', e.message);
-  }
-}
+async function startBot(){
  if(starting)return; starting=true; fs.mkdirSync(SESSION_DIR,{recursive:true});
  try{
   const {state,saveCreds}=await useMultiFileAuthState(SESSION_DIR);
   sock=makeWASocket({auth:state,logger:pino({level:'silent'}),browser:Browsers.ubuntu('Chrome'),printQRInTerminal:false,markOnlineOnConnect:false,syncFullHistory:false});
   sock.ev.on('creds.update',saveCreds);
+  
   sock.ev.on('connection.update',async u=>{
-   const {connection,lastDisconnect}=u;
+   const {connection,lastDisconnect, qr}=u;
+   
+   // 🌟 طلب رمز الاقتران فقط عندما يصبح الاتصال جاهزاً (ظهور qr)
+   if (qr && !state.creds.registered && PHONE && !pairingCodeRequested) {
+       pairingCodeRequested = true;
+       try {
+           const code = await sock.requestPairingCode(PHONE);
+           console.log('================================');
+           console.log('🔑 DARK KIN PAIRING CODE:', code);
+           console.log('================================');
+       } catch (e) {
+           console.error('فشل طلب رمز الاقتران:', e.message);
+       }
+   }
+
    if(connection==='connecting')console.log('DARK KIN connecting...');
    if(connection==='open'){console.log('DARK KIN connected to WhatsApp.');starting=false;}
    if(connection==='close'){
@@ -305,14 +212,12 @@ async function startBot() {
     clearTimeout(reconnectTimer);reconnectTimer=setTimeout(()=>startBot().catch(console.error),5000);
    }
   });
+
   sock.ev.on('messages.upsert',async({messages,type})=>{if(type!=='notify')return;for(const msg of messages){try{await handleMessage(msg);}catch(e){console.error('Message handler:',e.message);}}});
-  if(!state.creds.registered && PHONE){
-   await new Promise(r=>setTimeout(r,1500));
-   try{const code=await sock.requestPairingCode(PHONE);console.log('DARK KIN PAIRING CODE:',code);}catch(e){console.error('Pairing code failed:',e.message);}
-  }else if(!state.creds.registered){console.log('Set WA_PHONE_NUMBER in Railway Variables.');}
-  else console.log('Saved WhatsApp session found; reusing it.');
+  
  }catch(e){starting=false;console.error('Startup error:',e);setTimeout(()=>startBot().catch(console.error),10000);}
 }
+
 const server=http.createServer((req,res)=>{res.writeHead(200,{'content-type':'text/plain; charset=utf-8'});res.end('DARK KIN is alive 🤖');});
 server.listen(PORT,'0.0.0.0',()=>console.log(`DARK KIN health server listening on ${PORT}`));
 startBot();
