@@ -12,10 +12,8 @@ const SESSION_DIR = process.env.SESSION_DIR || (fs.existsSync('/data') ? '/data/
 let sock;
 let pairingCodeRequested = false;
 
-// دالة مساعدة لاختيار رد عشوائي
 const random = (list) => list[Math.floor(Math.random() * list.length)];
 
-// الردود التلقائية (يتم استدعاؤها من ملف data.js)
 function getAutoReply(text) {
     const msg = text.toLowerCase().trim();
     for (const [emoji, replies] of Object.entries(data.emojiReplies)) {
@@ -37,9 +35,7 @@ function getAutoReply(text) {
 }
 
 async function startBot() {
-    // التأكد من إنشاء مجلد الجلسة إذا لم يكن موجوداً
     fs.mkdirSync(SESSION_DIR, { recursive: true });
-
     const { state, saveCreds } = await useMultiFileAuthState(SESSION_DIR);
     
     sock = makeWASocket({
@@ -51,11 +47,10 @@ async function startBot() {
 
     sock.ev.on('creds.update', saveCreds);
 
-    // 🌟 هنا يتم طلب رمز الاقتران (تم إصلاحه)
     sock.ev.on('connection.update', async (update) => {
         const { connection, lastDisconnect, qr } = update;
 
-        // إذا كان الاتصال جاهزاً (ظهر QR) ولم نطلب الرمز بعد
+        // 🌟 إصلاح مشكلة الخطأ 405 (المتعلق بالاتصال)
         if (qr && !state.creds.registered && PHONE && !pairingCodeRequested) {
             pairingCodeRequested = true;
             try {
@@ -70,14 +65,15 @@ async function startBot() {
 
         if (connection === 'open') {
             console.log('✅ DARK KIN متصل بواتساب بنجاح');
-            pairingCodeRequested = false; // إعادة تعيين للسماح بالاتصال مستقبلاً
+            pairingCodeRequested = false;
         }
         
         if (connection === 'close') {
             const code = lastDisconnect?.error?.output?.statusCode;
             console.error('⚠️ تم قطع الاتصال، الرمز:', code);
             if (code !== DisconnectReason.loggedOut) {
-                setTimeout(() => startBot().catch(console.error), 5000);
+                // إعادة المحاولة بعد 10 ثوانٍ لتجنب الحظر المؤقت
+                setTimeout(() => startBot().catch(console.error), 10000);
             }
         }
     });
@@ -90,18 +86,15 @@ async function startBot() {
                 const jid = msg.key.remoteJid;
                 if (!jid || jid === 'status@broadcast') continue;
 
-                const text = (msg.message.conversation || msg.message.extendedTextMessage?.text || '').trim();
+                const text = (msg.message.conversation || msg.message.extendedMessage?.text || '').trim();
                 if (!text) continue;
 
-                // الردود التلقائية
                 const reply = getAutoReply(text);
                 if (reply) {
                     await sock.sendMessage(jid, { text: reply });
                 }
 
-            } catch (e) {
-                console.error('خطأ في معالجة الرسالة:', e.message);
-            }
+            } catch (e) { console.error(e.message); }
         }
     });
 }
