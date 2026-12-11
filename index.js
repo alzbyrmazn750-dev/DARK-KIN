@@ -1,223 +1,301 @@
+'use strict';
+
 require('dotenv').config();
+
 const http = require('http');
 const fs = require('fs');
+const path = require('path');
 const pino = require('pino');
-const { default: makeWASocket, useMultiFileAuthState, DisconnectReason, Browsers, downloadMediaMessage } = require('@whiskeysockets/baileys');
-const { mainMenu, sectionMenu } = require('./commands');
-const { getAutoReply } = require('./commands/replies');
-const { getContentReply } = require('./commands/content');
-const { downloadMedia } = require('./commands/downloader');
 
-const PORT = Number(process.env.PORT || 3000);
-const PHONE = String(process.env.WA_PHONE_NUMBER || '').replace(/\D/g, '');
-const OWNER = String(process.env.OWNER_NUMBER || PHONE).replace(/\D/g, '');
-const SESSION_DIR = process.env.SESSION_DIR || (fs.existsSync('/data') ? '/data/session' : './session');
-const AUTO = process.env.AUTO_REPLIES !== 'false';
-let sock, starting = false, reconnectTimer;
-const seen = new Set();
-const groupSettings = new Map();
+const {
+  default: makeWASocket,
+  useMultiFileAuthState,
+  DisconnectReason,
+  Browsers
+} = require('@whiskeysockets/baileys');
 
-// متغير لمنع تكرار طلب الرمز
+// ===============================
+// إعدادات البوت
+// ===============================
+
+const PORT = process.env.PORT || 3000;
+
+const PHONE_NUMBER = String(process.env.WA_PHONE_NUMBER || '')
+  .replace(/\D/g, '');
+
+const SESSION_DIR = process.env.SESSION_DIR || '/data/session';
+
+const AUTO_REPLIES =
+  String(process.env.AUTO_REPLIES || 'true').toLowerCase() === 'true';
+
+const logger = pino({ level: 'silent' });
+
+let currentSocket = null;
+let isStarting = false;
+let reconnectTimer = null;
 let pairingCodeRequested = false;
+let reconnectAttempts = 0;
 
-function numberFromJid(jid='') { return String(jid).split('@')[0].split(':')[0].replace(/\D/g,''); }
-function isOwner(jid) { return !!OWNER && numberFromJid(jid) === OWNER; }
-function norm(s) { return String(s||'').toLowerCase().replace(/[أإآ]/g,'ا').replace(/ى/g,'ي').trim(); }
-async function send(jid,text,extra={}) { if(sock && text) await sock.sendMessage(jid,{text,...extra}); }
-function getText(m) { return (m.conversation || m.extendedTextMessage?.text || m.imageMessage?.caption || m.videoMessage?.caption || '').trim(); }
-function getMentioned(m) { return m.extendedTextMessage?.contextInfo?.mentionedJid || []; }
-function getQuoted(m) { return m.extendedTextMessage?.contextInfo?.participant || null; }
+// ===============================
+// خادم Railway
+// ===============================
 
-async function groupMeta(jid) { return await sock.groupMetadata(jid); }
-async function isGroupAdmin(jid, sender) {
-  if (isOwner(sender)) return true;
-  const meta=await groupMeta(jid);
-  const p=meta.participants.find(x=>x.id===sender);
-  return !!(p && (p.admin==='admin' || p.admin==='superadmin'));
-}
-async function botIsAdmin(jid) {
-  const meta=await groupMeta(jid);
-  const me=meta.participants.find(x=>x.id===sock.user.id);
-  return !!(me && (me.admin==='admin' || me.admin==='superadmin'));
-}
+const server = http.createServer((req, res) => {
+  res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+  res.end('DARK KIN WhatsApp Bot is running.');
+});
 
-function helpText(){
- return `╭━━〔 👑 DARK KIN • المساعدة 〕━━╮
-.القائمة — عرض القائمة
-.مساعدة — عرض المساعدة
-.فحص — اختبار عمل البوت
-.وقت — الوقت الحالي
-.تاريخ — تاريخ اليوم
-.مطور — معلومات المطور
-.منشن — الإشارة إلى عضو (بالرد عليه)
-.منشن_الكل — منشن أعضاء المجموعة
-.معلومات_المجموعة — تفاصيل المجموعة
-.رابط_المجموعة — رابط الدعوة
-.اسم_المجموعة نص — تغيير اسم المجموعة
-.وصف_المجموعة نص — تغيير الوصف
-.قفل — منع إرسال الرسائل (يتطلب صلاحية)
-.فتح — السماح بإرسال الرسائل
-.ترقية — ترقية عضو (بالرد أو المنشن)
-.تنزيل — إزالة إشراف عضو
-.طرد — إزالة عضو (بالرد أو المنشن)
-.حذف — حذف رسالة البوت المقتبسة
-.ملصق — تحويل صورة مقتبسة إلى ملصق (يتطلب تثبيت sharp)
-.غياب / .حضور — وضع المالك
-أرسل رقمًا من 1 إلى 15 لعرض أوامر القسم.
-╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━╯`;
+server.listen(PORT, '0.0.0.0', () => {
+  console.log(`DARK KIN is running on port ${PORT}`);
+});
+
+// ===============================
+// أدوات مساعدة
+// ===============================
+
+function getStatusCode(error) {
+  return error?.output?.statusCode ||
+         error?.statusCode ||
+         error?.data?.statusCode ||
+         null;
 }
 
-async function handleMessage(msg) {
-  if (!msg.message || msg.key.fromMe) return;
-  const jid=msg.key.remoteJid||'', sender=msg.key.participant||jid;
-  if (!jid || jid==='status@broadcast' || jid.endsWith('@newsletter')) return;
-  const id=msg.key.id; if(id && seen.has(id)) return;
-  if(id){seen.add(id); if(seen.size>5000) seen.clear();}
-  const m=msg.message, text=getText(m); if(!text) return;
-  const command=norm(text.split(/\s+/)[0]);
-  const args=text.trim().split(/\s+/).slice(1);
-  const isGroup=jid.endsWith('@g.us');
+function scheduleReconnect() {
+  if (reconnectTimer) return;
 
-  if (['.القائمة','.menu','.مساعدة'].includes(command)) { await send(jid, command==='.مساعدة'?helpText():mainMenu()); return; }
-  if (/^(?:[1-9]|1[0-5])$/.test(command)) { await send(jid,sectionMenu(Number(command))); return; }
-  if (['.فحص','.ping'].includes(command)) { await send(jid,'🟢 DARK KIN يعمل بنجاح.'); return; }
-  if (command==='.وقت') { await send(jid,`الوقت الآن: ${new Date().toLocaleTimeString('ar',{timeZone:'Asia/Aden'})}`); return; }
-  if (command==='.تاريخ') { await send(jid,`التاريخ: ${new Date().toLocaleDateString('ar',{timeZone:'Asia/Aden'})}`); return; }
-  if (['.مطور','.حول'].includes(command)) { await send(jid,'👑 المبرمج: مازن الزبير\n🤖 DARK KIN'); return; }
+  reconnectAttempts += 1;
 
-  if(command==='.حاسبة'){
-    const expr=args.join('').replace(/×/g,'*').replace(/÷/g,'/');
-    if(!expr||!/^[0-9+\-*/().% ]{1,80}$/.test(expr)){await send(jid,'مثال: .حاسبة 25*4');return;}
-    try{const n=Function('"use strict";return ('+expr+')')();await send(jid,Number.isFinite(n)?`🧮 الناتج: ${n}`:'عملية غير صالحة.');}
-    catch{await send(jid,'صيغة العملية غير صحيحة.');} return;
+  const delay = Math.min(5000 * reconnectAttempts, 30000);
+
+  console.log(`إعادة الاتصال بعد ${delay / 1000} ثانية...`);
+
+  reconnectTimer = setTimeout(() => {
+    reconnectTimer = null;
+    startBot();
+  }, delay);
+}
+
+// ===============================
+// الردود الأساسية
+// ===============================
+
+function getReply(text) {
+  const message = text.trim().toLowerCase();
+
+  const replies = [
+    {
+      words: ['السلام عليكم', 'سلام عليكم', 'السلام'],
+      answer: 'وعليكم السلام ورحمة الله وبركاته 🌹'
+    },
+    {
+      words: ['مرحبا', 'هلا', 'اهلا', 'أهلا'],
+      answer: 'أهلاً وسهلاً بك في DARK KIN 🤖✨'
+    },
+    {
+      words: ['صباح الخير'],
+      answer: 'صباح النور والسرور ☀️'
+    },
+    {
+      words: ['مساء الخير'],
+      answer: 'مساء الورد والنور 🌙'
+    },
+    {
+      words: ['كيف حالك', 'كيفك'],
+      answer: 'أنا بخير، شكراً لسؤالك! كيف حالك أنت؟ 😊'
+    },
+    {
+      words: ['شكرا', 'شكراً'],
+      answer: 'العفو، يسعدني مساعدتك 🌷'
+    }
+  ];
+
+  for (const item of replies) {
+    if (item.words.some(word => message.includes(word))) {
+      return item.answer;
+    }
   }
-  if(command==='.حروف'){await send(jid,`عدد الأحرف: ${args.join(' ').length}`);return;}
-  if(command==='.عكس'){await send(jid,args.join(' ').split('').reverse().join('')||'اكتب نصًا بعد الأمر.');return;}
 
-  if (command==='.حالة_البوت') { await send(jid,'🟢 البوت متصل ويستقبل الرسائل.'); return; }
-  if (command==='.إحصائيات') { await send(jid,`📊 رسائل تمت معالجتها في هذه الجلسة: ${seen.size}`); return; }
-  if (command==='.الأقسام' || command==='.الأوامر') { await send(jid,helpText()); return; }
+  return null;
+}
 
+// ===============================
+// تشغيل واتساب
+// ===============================
 
-  // تنزيل محتوى عام فقط، دون تجاوز تسجيل الدخول أو DRM.
-  if (['.تحميل_فيديو','.تحميل_صوت','.فيديو','.صوت'].includes(command)) {
-    const url=args[0];
-    if(!url){await send(jid,'أرسل الرابط بعد الأمر.');return;}
-    await send(jid,'⏳ جارٍ فحص الرابط والتنزيل...');
-    let result;
-    try{
-      const audio=['.تحميل_صوت','.صوت'].includes(command);
-      result=await downloadMedia(url,audio?'audio':'video');
-      if(audio) await sock.sendMessage(jid,{audio:fs.readFileSync(result.file),mimetype:'audio/mpeg',fileName:result.name,ptt:false});
-      else await sock.sendMessage(jid,{video:fs.readFileSync(result.file),mimetype:'video/mp4',fileName:result.name,caption:`✅ DARK KIN\\nالحجم: ${(result.size/1024/1024).toFixed(1)} MB`});
-    }catch(e){await send(jid,`❌ ${e.message}`);}
-    finally{if(result?.dir)fs.rmSync(result.dir,{recursive:true,force:true});}
-    return;
-  }
+async function startBot() {
+  if (isStarting) return;
 
-  // Text-content commands
-  if(text.startsWith('.')) {
-    const answer=getContentReply(command);
-    if(answer){await send(jid,answer);return;}
-  }
+  isStarting = true;
 
-  // Group-only commands
-  if (isGroup && text.startsWith('.')) {
-    const mentioned=getMentioned(m);
-    const target=mentioned[0] || getQuoted(m);
-    try {
-      if (command==='.معلومات_المجموعة') {
-        const meta=await groupMeta(jid);
-        await send(jid,`📌 الاسم: ${meta.subject}\n👥 الأعضاء: ${meta.participants.length}\n📝 الوصف: ${meta.desc||'لا يوجد وصف'}`);
-        return;
-      }
-      if (command==='.منشن' || command==='.منشن_الكل') {
-        const meta=await groupMeta(jid);
-        const list=command==='.منشن_الكل'?meta.participants.map(p=>p.id):(target?[target]:[]);
-        if(!list.length){await send(jid,'رد على رسالة العضو أو قم بعمل منشن له.');return;}
-        await send(jid,command==='.منشن_الكل'?'📢 منشن جميع أعضاء المجموعة':`📢 منشن ${numberFromJid(list[0])}`,{mentions:list});
-        return;
-      }
-      if (command==='.رابط_المجموعة') {
-        if(!(await isGroupAdmin(jid,sender))){await send(jid,'هذا الأمر للمشرفين فقط.');return;}
-        if(!(await botIsAdmin(jid))){await send(jid,'يجب أن يكون البوت مشرفًا للحصول على الرابط.');return;}
-        const code=await sock.groupInviteCode(jid);
-        await send(jid,`🔗 رابط المجموعة:\nhttps://chat.whatsapp.com/${code}`);
-        return;
-      }
-      if (['.اسم_المجموعة','.وصف_المجموعة','.قفل','.فتح','.ترقية','.تنزيل','.طرد'].includes(command)) {
-        if(!(await isGroupAdmin(jid,sender))){await send(jid,'⛔ هذا الأمر مخصص لمشرفي المجموعة.');return;}
-        if(!(await botIsAdmin(jid))){await send(jid,'⛔ يجب ترقية البوت إلى مشرف أولًا.');return;}
-        if(command==='.اسم_المجموعة'){
-          const value=args.join(' '); if(!value){await send(jid,'اكتب الاسم بعد الأمر.');return;}
-          await sock.groupUpdateSubject(jid,value); await send(jid,'✅ تم تحديث اسم المجموعة.'); return;
+  try {
+    fs.mkdirSync(SESSION_DIR, { recursive: true });
+
+    console.log('جاري تجهيز اتصال واتساب...');
+
+    const { state, saveCreds } =
+      await useMultiFileAuthState(SESSION_DIR);
+
+    const sock = makeWASocket({
+      auth: state,
+      logger,
+      browser: Browsers.ubuntu('DARK KIN'),
+      markOnlineOnConnect: false,
+      syncFullHistory: false,
+      generateHighQualityLinkPreview: false
+    });
+
+    currentSocket = sock;
+
+    sock.ev.on('creds.update', saveCreds);
+
+    // =============================
+    // استقبال تحديثات الاتصال
+    // =============================
+
+    sock.ev.on('connection.update', async (update) => {
+      const { connection, lastDisconnect, qr } = update;
+
+      // طلب رمز الاقتران مرة واحدة فقط
+      if (
+        qr &&
+        !sock.authState.creds.registered &&
+        !pairingCodeRequested
+      ) {
+        pairingCodeRequested = true;
+
+        if (!PHONE_NUMBER) {
+          console.log('خطأ: لم يتم ضبط WA_PHONE_NUMBER في Railway.');
+          return;
         }
-        if(command==='.وصف_المجموعة'){
-          const value=args.join(' '); if(!value){await send(jid,'اكتب الوصف بعد الأمر.');return;}
-          await sock.groupUpdateDescription(jid,value); await send(jid,'✅ تم تحديث وصف المجموعة.'); return;
+
+        try {
+          console.log('جاري طلب رمز الاقتران...');
+
+          const code = await sock.requestPairingCode(PHONE_NUMBER);
+
+          console.log('');
+          console.log('================================');
+          console.log('       DARK KIN PAIRING CODE');
+          console.log('================================');
+          console.log(`رمز الاقتران: ${code}`);
+          console.log('================================');
+          console.log('افتح واتساب ثم الأجهزة المرتبطة');
+          console.log('اختر الربط باستخدام رقم الهاتف');
+          console.log('================================');
+          console.log('');
+        } catch (error) {
+          console.error('تعذر طلب رمز الاقتران:', error.message);
+          pairingCodeRequested = false;
         }
-        if(command==='.قفل'){await sock.groupSettingUpdate(jid,'announcement');await send(jid,'🔒 تم قفل إرسال الرسائل للأعضاء.');return;}
-        if(command==='.فتح'){await sock.groupSettingUpdate(jid,'not_announcement');await send(jid,'🔓 تم فتح إرسال الرسائل للأعضاء.');return;}
-        if(!target){await send(jid,'قم بعمل منشن للعضو أو الرد على رسالته أولًا.');return;}
-        if(command==='.ترقية'){await sock.groupParticipantsUpdate(jid,[target],'promote');await send(jid,'✅ تمت ترقية العضو إلى مشرف.');return;}
-        if(command==='.تنزيل'){await sock.groupParticipantsUpdate(jid,[target],'demote');await send(jid,'✅ تمت إزالة إشراف العضو.');return;}
-        if(command==='.طرد'){await sock.groupParticipantsUpdate(jid,[target],'remove');await send(jid,'✅ تم تنفيذ طلب إزالة العضو.');return;}
       }
-      if(command==='.حذف'){
-        const quotedKey=m.extendedTextMessage?.contextInfo?.stanzaId;
-        const quotedParticipant=m.extendedTextMessage?.contextInfo?.participant;
-        if(!quotedKey){await send(jid,'رد على رسالة البوت التي تريد حذفها.');return;}
-        if(!(await isGroupAdmin(jid,sender))){await send(jid,'هذا الأمر للمشرفين فقط.');return;}
-        await sock.sendMessage(jid,{delete:{remoteJid:jid,fromMe:quotedParticipant===sock.user.id,id:quotedKey,participant:quotedParticipant}});
-        return;
-      }
-    } catch(e) { console.error('Group command error:',e.message); await send(jid,'تعذر تنفيذ الأمر. تأكد من صلاحيات البوت وأن الأمر مدعوم.'); return; }
-  }
 
-  if (AUTO && !text.startsWith('.')) {
-    const reply=getAutoReply(text,jid);
-    if(reply) await send(jid,reply);
+      if (connection === 'connecting') {
+        console.log('جاري الاتصال بواتساب...');
+      }
+
+      if (connection === 'open') {
+        reconnectAttempts = 0;
+        pairingCodeRequested = true;
+
+        console.log('================================');
+        console.log('تم الاتصال بواتساب بنجاح ✅');
+        console.log('DARK KIN BOT IS CONNECTED');
+        console.log('================================');
+      }
+
+      if (connection === 'close') {
+        const statusCode = getStatusCode(lastDisconnect?.error);
+
+        console.log('انقطع اتصال واتساب. رمز الحالة:', statusCode);
+
+        currentSocket = null;
+
+        if (statusCode === DisconnectReason.loggedOut) {
+          console.log(
+            'تم تسجيل الخروج من واتساب. يلزم ربط الجهاز من جديد.'
+          );
+          return;
+        }
+
+        // 515 يعني أن الاتصال يحتاج إلى إعادة تشغيل
+        if (statusCode === 515) {
+          console.log('واتساب طلب إعادة تشغيل الاتصال (515).');
+        }
+
+        scheduleReconnect();
+      }
+    });
+
+    // =============================
+    // استقبال الرسائل
+    // =============================
+
+    sock.ev.on('messages.upsert', async ({ messages, type }) => {
+      if (type !== 'notify') return;
+
+      for (const message of messages) {
+        try {
+          if (!message.message) continue;
+          if (message.key.fromMe) continue;
+
+          const jid = message.key.remoteJid;
+
+          if (!jid || jid === 'status@broadcast') continue;
+          if (jid.endsWith('@g.us')) continue;
+
+          const content = message.message;
+
+          const text =
+            content.conversation ||
+            content.extendedTextMessage?.text ||
+            content.imageMessage?.caption ||
+            content.videoMessage?.caption ||
+            '';
+
+          if (!text.trim()) continue;
+
+          console.log(`رسالة واردة من ${jid}: ${text}`);
+
+          if (AUTO_REPLIES) {
+            const reply = getReply(text);
+
+            if (reply) {
+              await sock.sendMessage(jid, { text: reply });
+            }
+          }
+        } catch (error) {
+          console.error('خطأ أثناء معالجة الرسالة:', error.message);
+        }
+      }
+    });
+
+  } catch (error) {
+    console.error('خطأ أثناء تشغيل البوت:', error);
+
+    scheduleReconnect();
+  } finally {
+    isStarting = false;
   }
 }
 
-async function startBot(){
- if(starting)return; starting=true; fs.mkdirSync(SESSION_DIR,{recursive:true});
- try{
-  const {state,saveCreds}=await useMultiFileAuthState(SESSION_DIR);
-  sock=makeWASocket({auth:state,logger:pino({level:'silent'}),browser:Browsers.ubuntu('Chrome'),printQRInTerminal:false,markOnlineOnConnect:false,syncFullHistory:false});
-  sock.ev.on('creds.update',saveCreds);
-  
-  sock.ev.on('connection.update',async u=>{
-   const {connection,lastDisconnect, qr}=u;
-   
-   // 🌟 طلب رمز الاقتران فقط عندما يصبح الاتصال جاهزاً (ظهور qr)
-   if (qr && !state.creds.registered && PHONE && !pairingCodeRequested) {
-       pairingCodeRequested = true;
-       try {
-           const code = await sock.requestPairingCode(PHONE);
-           console.log('================================');
-           console.log('🔑 DARK KIN PAIRING CODE:', code);
-           console.log('================================');
-       } catch (e) {
-           console.error('فشل طلب رمز الاقتران:', e.message);
-       }
-   }
+// ===============================
+// إيقاف آمن
+// ===============================
 
-   if(connection==='connecting')console.log('DARK KIN connecting...');
-   if(connection==='open'){console.log('DARK KIN connected to WhatsApp.');starting=false;}
-   if(connection==='close'){
-    starting=false;const code=lastDisconnect?.error?.output?.statusCode;
-    console.log('WhatsApp disconnected; code=',code);
-    if(code===DisconnectReason.loggedOut){console.log('Session logged out. Back it up before pairing again.');return;}
-    clearTimeout(reconnectTimer);reconnectTimer=setTimeout(()=>startBot().catch(console.error),5000);
-   }
-  });
+process.on('SIGTERM', () => {
+  console.log('إيقاف DARK KIN...');
+  server.close();
+  process.exit(0);
+});
 
-  sock.ev.on('messages.upsert',async({messages,type})=>{if(type!=='notify')return;for(const msg of messages){try{await handleMessage(msg);}catch(e){console.error('Message handler:',e.message);}}});
-  
- }catch(e){starting=false;console.error('Startup error:',e);setTimeout(()=>startBot().catch(console.error),10000);}
-}
+process.on('SIGINT', () => {
+  console.log('تم طلب إيقاف البوت.');
+  server.close();
+  process.exit(0);
+});
 
-const server=http.createServer((req,res)=>{res.writeHead(200,{'content-type':'text/plain; charset=utf-8'});res.end('DARK KIN is alive 🤖');});
-server.listen(PORT,'0.0.0.0',()=>console.log(`DARK KIN health server listening on ${PORT}`));
+// ===============================
+// بدء التشغيل
+// ===============================
+
 startBot();
