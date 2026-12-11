@@ -1,7 +1,7 @@
 {
   "name": "dark-kin-whatsapp-bot",
   "version": "1.0.0",
-  "description": "DARK KIN WhatsApp bot by Mazen Al-Zubair",
+  "description": "DARK KIN WhatsApp bot",
   "main": "index.js",
   "scripts": {
     "start": "node index.js",
