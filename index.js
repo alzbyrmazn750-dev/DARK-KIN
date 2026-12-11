@@ -1,21 +1,21 @@
 require('dotenv').config();
 const http = require('http');
+const fs = require('fs');
 const pino = require('pino');
 const { default: makeWASocket, useMultiFileAuthState, DisconnectReason, Browsers } = require('@whiskeysockets/baileys');
 const data = require('./data');
 
 const PORT = Number(process.env.PORT || 3000);
 const PHONE = String(process.env.WA_PHONE_NUMBER || '').replace(/\D/g, '');
-const SESSION_DIR = './session';
+const SESSION_DIR = process.env.SESSION_DIR || (fs.existsSync('/data') ? '/data/session' : './session');
 
 let sock;
 let pairingCodeRequested = false;
 
+// دالة مساعدة لاختيار رد عشوائي
 const random = (list) => list[Math.floor(Math.random() * list.length)];
 
-// ==========================================
-// 🌟 الردود التلقائية
-// ==========================================
+// الردود التلقائية (يتم استدعاؤها من ملف data.js)
 function getAutoReply(text) {
     const msg = text.toLowerCase().trim();
     for (const [emoji, replies] of Object.entries(data.emojiReplies)) {
@@ -36,102 +36,12 @@ function getAutoReply(text) {
     return null;
 }
 
-// ==========================================
-// 🌟 القائمة الفخمة (10 أقسام)
-// ==========================================
-function mainMenu() {
-    return `╭━━〔 👑 𝑫𝑨𝑹𝑲 𝑲𝑰𝑵 • القائمة 〕━━╮
-┃ 🤖 بوت واتساب ذكي ومتعدد الخدمات
-┃ 👨‍💻 المبرمج: 𝑫𝑨𝑹𝑲 𝑲𝑰𝑵
-┣━━〔 ① 🛠️ النظام 〕
-┣━━〔 ② 🎮 الترفيه 〕
-┣━━〔 ③ 🧠 الذكاء الاصطناعي 〕
-┣━━〔 ④ 🛠️ الأدوات 〕
-┣━━〔 ⑤ 👥 إدارة المجموعات 〕
-┣━━〔 ⑥ 📥 التحميلات 〕
-┣━━〔 ⑦ 🖼️ الوسائط والملصقات 〕
-┣━━〔 ⑧ 🌐 المعلومات 〕
-┣━━〔 ⑨ 💎 المميز 〕
-┣━━〔 ⑩ 📜 كل الأوامر 〕
-┃
-┃ © جميع الحقوق محفوظة
-┃ للمبرمج 𝑫𝑨𝑹𝑲 𝑲𝑰𝑵
-╰━━━━━━━━━━━━━━━━━━━━━━╯`;
-}
-
-// ==========================================
-// 🌟 الأوامر
-// ==========================================
-async function handleCommand(text, jid, msg) {
-    const command = text.trim().toLowerCase();
-
-    // 1. النظام
-    if (command === '.القائمة' || command === '.menu') { await sock.sendMessage(jid, { text: mainMenu() }); return; }
-    if (command === '.ping') { await sock.sendMessage(jid, { text: '🏓 Pong!' }); return; }
-    if (command === '.وقت') { await sock.sendMessage(jid, { text: `🕒 ${new Date().toLocaleTimeString('ar')}` }); return; }
-    
-    // 2. الترفيه
-    if (command === '.نكتة') { await sock.sendMessage(jid, { text: random(data.jokesList) }); return; }
-    if (command === '.لغز') { 
-        const r = random(data.riddlesList); 
-        await sock.sendMessage(jid, { text: `🧠 *لغز:* ${r.q}` }); 
-        return; 
-    }
-    
-    // 3. الذكاء الاصطناعي
-    if (command.startsWith('.ai ')) {
-        const question = text.slice(4).trim();
-        await sock.sendMessage(jid, { text: '⏳ جاري التفكير...' });
-        try {
-            const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
-                method: 'POST',
-                headers: { 'Authorization': `Bearer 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`, 'Content-Type': 'application/json' },
-                body: JSON.stringify({ model: 'google/gemini-2.0-flash-001', messages: [{ role: 'user', content: question }] })
-            });
-            const json = await response.json();
-            await sock.sendMessage(jid, { text: `🤖 ${json.choices[0].message.content}` });
-        } catch (e) { await sock.sendMessage(jid, { text: '❌ تعذر الاتصال بالذكاء الاصطناعي.' }); }
-        return;
-    }
-
-    // 4. التحميلات (قريباً)
-    if (command === '.تحميل_فيديو' || command === '.تحميل_صوت') {
-        await sock.sendMessage(jid, { text: '⚠️ ميزة التحميل قيد التطوير، قريباً.' });
-        return;
-    }
-
-    // 5. أوامر المجموعات
-    if (jid.endsWith('@g.us')) {
-        if (command === '.قفل') { await sock.groupSettingUpdate(jid, 'announcement'); return; }
-        if (command === '.فتح') { await sock.groupSettingUpdate(jid, 'not_announcement'); return; }
-        if (command === '.طرد') {
-            const mentioned = msg.message.extendedTextMessage?.contextInfo?.mentionedJid || [];
-            if (mentioned[0]) await sock.groupParticipantsUpdate(jid, [mentioned[0]], 'remove');
-            return;
-        }
-        if (command === '.ترقية') {
-            const mentioned = msg.message.extendedTextMessage?.contextInfo?.mentionedJid || [];
-            if (mentioned[0]) await sock.groupParticipantsUpdate(jid, [mentioned[0]], 'promote');
-            return;
-        }
-        if (command === '.منشن_الكل') {
-            const meta = await sock.groupMetadata(jid);
-            const list = meta.participants.map(p => p.id);
-            await sock.sendMessage(jid, { text: '📢 منشن للجميع!', mentions: list });
-            return;
-        }
-    }
-
-    // 6. الردود التلقائية
-    const autoReply = getAutoReply(text);
-    if (autoReply) await sock.sendMessage(jid, { text: autoReply });
-}
-
-// ==========================================
-// تشغيل البوت
-// ==========================================
 async function startBot() {
+    // التأكد من إنشاء مجلد الجلسة إذا لم يكن موجوداً
+    fs.mkdirSync(SESSION_DIR, { recursive: true });
+
     const { state, saveCreds } = await useMultiFileAuthState(SESSION_DIR);
+    
     sock = makeWASocket({
         auth: state,
         logger: pino({ level: 'silent' }),
@@ -141,23 +51,34 @@ async function startBot() {
 
     sock.ev.on('creds.update', saveCreds);
 
+    // 🌟 هنا يتم طلب رمز الاقتران (تم إصلاحه)
     sock.ev.on('connection.update', async (update) => {
         const { connection, lastDisconnect, qr } = update;
 
+        // إذا كان الاتصال جاهزاً (ظهر QR) ولم نطلب الرمز بعد
         if (qr && !state.creds.registered && PHONE && !pairingCodeRequested) {
             pairingCodeRequested = true;
             try {
                 const code = await sock.requestPairingCode(PHONE);
-                console.log('================================');
-                console.log('🔑 DARK KIN PAIRING CODE:', code);
-                console.log('================================');
-            } catch (e) { console.error('فشل طلب رمز الاقتران:', e.message); }
+                console.log('=============================================');
+                console.log(`🔑 DARK KIN PAIRING CODE: ${code}`);
+                console.log('=============================================');
+            } catch (error) {
+                console.error('❌ فشل طلب رمز الاقتران:', error.message);
+            }
         }
 
-        if (connection === 'open') console.log('✅ DARK KIN متصل بواتساب بنجاح');
+        if (connection === 'open') {
+            console.log('✅ DARK KIN متصل بواتساب بنجاح');
+            pairingCodeRequested = false; // إعادة تعيين للسماح بالاتصال مستقبلاً
+        }
+        
         if (connection === 'close') {
             const code = lastDisconnect?.error?.output?.statusCode;
-            if (code !== DisconnectReason.loggedOut) setTimeout(() => startBot().catch(console.error), 5000);
+            console.error('⚠️ تم قطع الاتصال، الرمز:', code);
+            if (code !== DisconnectReason.loggedOut) {
+                setTimeout(() => startBot().catch(console.error), 5000);
+            }
         }
     });
 
@@ -172,15 +93,25 @@ async function startBot() {
                 const text = (msg.message.conversation || msg.message.extendedTextMessage?.text || '').trim();
                 if (!text) continue;
 
-                await handleCommand(text, jid, msg);
+                // الردود التلقائية
+                const reply = getAutoReply(text);
+                if (reply) {
+                    await sock.sendMessage(jid, { text: reply });
+                }
 
-            } catch (e) { console.error(e.message); }
+            } catch (e) {
+                console.error('خطأ في معالجة الرسالة:', e.message);
+            }
         }
     });
 }
 
-http.createServer((req, res) => res.end('DARK KIN IS ALIVE')).listen(PORT, () => {
-    console.log(`Health server listening on port ${PORT}`);
+const server = http.createServer((req, res) => {
+    res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' });
+    res.end('DARK KIN IS ALIVE');
 });
 
-startBot().catch(console.error);
+server.listen(PORT, '0.0.0.0', () => {
+    console.log(`Health server listening on port ${PORT}`);
+    startBot().catch(console.error);
+});
